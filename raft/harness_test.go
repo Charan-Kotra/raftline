@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/charankotra348-glitch/raftline/simnet"
+	"github.com/Charan-Kotra/raftline/simnet"
 )
 
 // need skips a test until Milestone reaches m.

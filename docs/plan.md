@@ -1,10 +1,8 @@
-# Plan (Nov 15 – Dec 15, 2026)
+# Plan
 
-Timeboxed: on Dec 15 whatever is finished gets written up and the project stops. About 2.5 hours a day.
+Ordered by milestone. Each one is finished and passing before the next starts.
 
-Before Nov 15: read the Raft paper sections 1–5 and 8 twice, and draw Figure 2 from memory.
-
-## Week 1 (Nov 15–21): leader election, milestone 1
+## Leader election, milestone 1
 
 - [ ] `ticker`: random election timeout, start an election when it runs out
 - [ ] `RequestVote` handler: the term and vote rules
@@ -13,7 +11,7 @@ Before Nov 15: read the Raft paper sections 1–5 and 8 twice, and draw Figure 2
 - [ ] Step down whenever a reply or request carries a higher term
 - [ ] Set `Milestone = 1`; `go test ./raft -race -count=20` passes
 
-## Week 2 (Nov 22–28): log replication, milestone 2
+## Log replication, milestone 2
 
 - [ ] `Start` appends to the leader's log
 - [ ] `AppendEntries` receiver rules 2–5
@@ -23,21 +21,21 @@ Before Nov 15: read the Raft paper sections 1–5 and 8 twice, and draw Figure 2
 - [ ] Fast backup with `ConflictTerm` / `ConflictIndex`
 - [ ] Set `Milestone = 2`; `-count=20` passes
 
-## Week 3 (Nov 29 – Dec 5): persistence, milestone 3
+## Persistence, milestone 3
 
 - [ ] `persist` / `readPersist` with gob
 - [ ] Call `persist` after every change to term, vote or log
 - [ ] Unreliable-network and Figure 8 tests pass
 - [ ] Set `Milestone = 3`; `scripts/stress.sh 100` passes 100/100
 
-## Week 4 (Dec 6–12): key-value store
+## Key-value store
 
 - [ ] Clerk with retries and leader tracking
 - [ ] Server: Start, wait for the index, detect lost leadership
 - [ ] Duplicate table per clerk
 - [ ] Tests: basic ops, concurrent clients, partitions, crashes, linearizability check
 
-## Dec 13–15: write-up
+## Write-up
 
 - [ ] Measure: pass rate over 100 runs, re-election time, ops/sec
 - [ ] Fill in the README results with the real numbers

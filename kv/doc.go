@@ -1,6 +1,6 @@
 // Package kv is the replicated key-value store built on package raft.
 //
-// It is written in week 4 (see docs/plan.md). The planned API:
+// It is not implemented yet (see docs/plan.md). The planned API:
 //
 //	type Clerk struct{ ... }                       // one per client
 //	func MakeClerk(servers []int, t Transport) *Clerk

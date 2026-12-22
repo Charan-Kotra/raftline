@@ -1,12 +1,19 @@
 # raftline
 
-A fault-tolerant key-value store built on my own implementation of the Raft consensus algorithm, in Go.
+A Raft consensus library and key-value store in Go, being built from the paper. **Raft itself is not implemented yet.** What works today is the simulated network and the test suite that the implementation has to pass.
 
-Five servers keep identical copies of the data. Any two of them can crash, restart or be cut off from the network and the store keeps serving reads and writes. Every write is either applied exactly once on all servers or not at all.
+| Part | State |
+|---|---|
+| `simnet/`: network that drops, delays and reorders messages and simulates partitions | done, 5 tests |
+| `raft/`: test harness and 15 tests for election, replication and persistence | written, skipped until each milestone is implemented |
+| `raft/`: leader election, log replication, persistence | not started (`TODO` in [raft.go](raft/raft.go)) |
+| `kv/`: key-value store with exactly-once writes | not started |
 
-**Status:** in progress (Nov 15 – Dec 15, 2026). See [docs/plan.md](docs/plan.md) for what is done.
+A green CI run currently means that the network tests pass and the code builds. It says nothing about Raft, because `Milestone = 0` in [milestone.go](raft/milestone.go) skips those tests.
 
-## What's here
+The goal is five servers holding identical copies of the data, where any two can fail and the store keeps serving. See [docs/plan.md](docs/plan.md) for the steps.
+
+## Planned structure
 
 | Package | What it does |
 |---|---|
@@ -14,9 +21,9 @@ Five servers keep identical copies of the data. Any two of them can crash, resta
 | `simnet/` | An in-process network that drops, delays and reorders messages and simulates partitions, so failures can be tested in seconds |
 | `kv/` | The key-value service on top of Raft (Get / Put / Append, duplicate detection, linearizable reads) |
 
-## How it's tested
+## How it will be tested
 
-The tests run real clusters of 3 to 7 servers over `simnet` and break them on purpose:
+Once unlocked, the tests run real clusters of 3 to 7 servers over `simnet` and break them on purpose:
 
 - leaders disconnected mid-term, minorities and majorities partitioned
 - servers crashed and restarted from their saved state
@@ -39,8 +46,12 @@ go test ./raft -count=10       # repeat to shake out rare bugs
 
 ## Results
 
-Filled in as each milestone is measured: test pass rate over 100 runs, time to elect a new leader after a failure, and throughput of the key-value store with 1 to 5 servers.
+None yet. Pass rate over 100 runs, re-election time and throughput will be added here once they are measured on the code in this repo.
 
 ## Reference
 
 Diego Ongaro and John Ousterhout, *In Search of an Understandable Consensus Algorithm (Extended Version)*, 2014.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

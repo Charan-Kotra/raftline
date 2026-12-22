@@ -49,7 +49,7 @@ Once committed, an entry is sent on `applyCh`, in order, exactly once per server
 
 The test harness checks 4 on every applied message; 1 is checked whenever the tests look for a leader.
 
-## Key-value layer (week 4)
+## Key-value layer (planned)
 
 - **Operations.** `Get(key)`, `Put(key, value)`, `Append(key, arg)`. Every operation, reads included, goes through the Raft log, so a read never returns data older than a write that has finished.
 - **Clerks.** Clients (Clerks) send each request to the server they think is leader and retry on another server after a timeout or a "wrong leader" reply.
