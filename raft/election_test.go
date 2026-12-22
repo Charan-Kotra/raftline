@@ -5,10 +5,9 @@ import (
 	"time"
 )
 
-// Milestone 1: leader election.
+// Leader election.
 
 func TestElectionInitial(t *testing.T) {
-	need(t, 1)
 	c := newCluster(t, 3, true)
 
 	c.checkOneLeader()
@@ -27,7 +26,6 @@ func TestElectionInitial(t *testing.T) {
 }
 
 func TestElectionAfterLeaderFails(t *testing.T) {
-	need(t, 1)
 	c := newCluster(t, 3, true)
 
 	leader1 := c.checkOneLeader()
@@ -53,7 +51,6 @@ func TestElectionAfterLeaderFails(t *testing.T) {
 }
 
 func TestElectionMany(t *testing.T) {
-	need(t, 1)
 	const n = 7
 	c := newCluster(t, n, true)
 	c.checkOneLeader()

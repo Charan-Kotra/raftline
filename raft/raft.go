@@ -10,6 +10,10 @@
 package raft
 
 import (
+	"bytes"
+	"encoding/gob"
+	"fmt"
+	"math/rand"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -38,6 +42,10 @@ type Raft struct {
 	persister *Persister
 	applyCh   chan<- ApplyMsg
 	dead      atomic.Bool
+	done      chan struct{} // closed by Kill, so a blocked send on applyCh can give up
+	killOnce  sync.Once
+	applyCond *sync.Cond // signaled when commitIndex moves past lastApplied
+	sendCond  *sync.Cond // signaled when the leader has entries to send, or stops being leader
 
 	// Persistent state (save before replying to any RPC that changed it).
 	currentTerm int
@@ -49,6 +57,7 @@ type Raft struct {
 	commitIndex int
 	lastApplied int
 	lastHeard   time.Time // last time a valid leader or a granted vote reset the election timer
+	timeout     time.Duration
 
 	// Volatile state on leaders (reinitialized after each election).
 	nextIndex  []int
@@ -67,12 +76,15 @@ func Make(me, n int, transport Transport, persister *Persister, applyCh chan<- A
 		votedFor:  -1,
 		log:       []LogEntry{{Term: 0}},
 		role:      Follower,
-		lastHeard: time.Now(),
+		done:      make(chan struct{}),
 	}
-	rf.readPersist(persister.Read())
+	rf.applyCond = sync.NewCond(&rf.mu)
+	rf.sendCond = sync.NewCond(&rf.mu)
+	rf.resetElectionTimer()
+	rf.readPersist()
 
 	go rf.ticker()
-	// TODO(milestone 2): start the goroutine that sends committed entries on applyCh.
+	go rf.applier()
 	return rf
 }
 
@@ -88,12 +100,30 @@ func (rf *Raft) GetState() (term int, isLeader bool) {
 // with the index the entry will have if it is ever committed. Commitment is
 // not guaranteed: the leader may lose its job before replicating it.
 func (rf *Raft) Start(command any) (index, term int, isLeader bool) {
-	// TODO(milestone 2)
-	return -1, -1, false
+	rf.mu.Lock()
+	defer rf.mu.Unlock()
+	if rf.role != Leader || rf.killed() {
+		return -1, rf.currentTerm, false
+	}
+	rf.log = append(rf.log, LogEntry{Term: rf.currentTerm, Command: command})
+	rf.persistLog(rf.lastIndex())
+	rf.advanceCommit() // commits at once in a cluster of one
+	rf.sendCond.Broadcast()
+	return rf.lastIndex(), rf.currentTerm, true
 }
 
-// Kill stops the server. Goroutines should check killed() and exit.
-func (rf *Raft) Kill()        { rf.dead.Store(true) }
+// Kill stops the server and wakes its goroutines so they can exit.
+func (rf *Raft) Kill() {
+	rf.killOnce.Do(func() {
+		rf.dead.Store(true)
+		close(rf.done)
+		rf.mu.Lock()
+		rf.applyCond.Broadcast()
+		rf.sendCond.Broadcast()
+		rf.mu.Unlock()
+	})
+}
+
 func (rf *Raft) killed() bool { return rf.dead.Load() }
 
 // Handle dispatches an incoming RPC. The network calls it on its own goroutine.
@@ -111,37 +141,105 @@ func (rf *Raft) Handle(method string, args any) any {
 	panic("raft: unknown method " + method)
 }
 
-// RequestVote is the receiver side of Figure 2's RequestVote RPC.
-func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
-	// TODO(milestone 1): the two receiver rules, plus "Rules for Servers / All Servers".
-	// TODO(milestone 2): the up-to-date check on LastLogTerm / LastLogIndex (section 5.4.1).
+// The helpers below expect rf.mu to be held.
+
+func (rf *Raft) lastIndex() int { return len(rf.log) - 1 }
+func (rf *Raft) majority() int  { return rf.n/2 + 1 }
+
+// resetElectionTimer also picks a new random timeout, so servers that tied in
+// one election are unlikely to tie in the next.
+func (rf *Raft) resetElectionTimer() {
+	rf.lastHeard = time.Now()
+	rf.timeout = ElectionTimeoutMin + time.Duration(rand.Int63n(int64(ElectionTimeoutMax-ElectionTimeoutMin)))
 }
 
-// AppendEntries is the receiver side of Figure 2's AppendEntries RPC.
-func (rf *Raft) AppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply) {
-	// TODO(milestone 1): reject stale terms, step down on newer ones, reset the election timer.
-	// TODO(milestone 2): receiver rules 2-5, and fill ConflictTerm / ConflictIndex on a mismatch.
-}
-
-// ticker starts an election when the timer runs out, and sends heartbeats
-// while this server is the leader.
-func (rf *Raft) ticker() {
-	for !rf.killed() {
-		// TODO(milestone 1): pick a random timeout in [ElectionTimeoutMin, ElectionTimeoutMax),
-		// and start an election if no leader or vote has reset lastHeard within it.
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
-// persist saves currentTerm, votedFor and log to the persister.
-func (rf *Raft) persist() {
-	// TODO(milestone 3): encode the three fields with encoding/gob and call rf.persister.Save.
-}
-
-// readPersist restores the state saved by persist.
-func (rf *Raft) readPersist(data []byte) {
-	if len(data) == 0 {
+// observeTerm applies the "All Servers" rule of Figure 2: a higher term always
+// wins, and whoever sees it becomes a follower with a fresh vote.
+func (rf *Raft) observeTerm(term int) {
+	if term <= rf.currentTerm {
 		return
 	}
-	// TODO(milestone 3): decode what persist wrote, in the same order.
+	rf.currentTerm = term
+	rf.votedFor = -1
+	rf.role = Follower
+	rf.persistState()
+	rf.sendCond.Broadcast() // let the replication goroutines of a deposed leader exit
+}
+
+// persistState saves currentTerm and votedFor. It must run before any RPC or
+// reply that reveals the change.
+func (rf *Raft) persistState() {
+	rf.persister.SaveState(encode(rf.currentTerm, rf.votedFor))
+}
+
+// persistLog saves the log from index first on. It must run before the new
+// entries are sent, acknowledged or counted toward a majority.
+func (rf *Raft) persistLog(first int) {
+	entries := make([][]byte, 0, len(rf.log)-first)
+	for _, e := range rf.log[first:] {
+		entries = append(entries, encode(e))
+	}
+	rf.persister.SaveLog(first, entries)
+}
+
+// readPersist restores what the two functions above saved. Starting with half
+// the state could vote twice in a term, so a decoding error is fatal.
+func (rf *Raft) readPersist() {
+	state, log := rf.persister.Read()
+	if state != nil {
+		decode(state, &rf.currentTerm, &rf.votedFor)
+	}
+	for _, data := range log {
+		var e LogEntry
+		decode(data, &e)
+		rf.log = append(rf.log, e)
+	}
+}
+
+func encode(values ...any) []byte {
+	var buf bytes.Buffer
+	enc := gob.NewEncoder(&buf)
+	for _, v := range values {
+		if err := enc.Encode(v); err != nil {
+			panic(fmt.Sprintf("raft: cannot encode state: %v", err))
+		}
+	}
+	return buf.Bytes()
+}
+
+func decode(data []byte, pointers ...any) {
+	dec := gob.NewDecoder(bytes.NewReader(data))
+	for _, v := range pointers {
+		if err := dec.Decode(v); err != nil {
+			panic(fmt.Sprintf("raft: cannot decode saved state: %v", err))
+		}
+	}
+}
+
+// applier sends committed entries on applyCh, in order, without holding the
+// lock during the send: the service may be slow, or may be calling Start.
+func (rf *Raft) applier() {
+	for {
+		rf.mu.Lock()
+		for rf.lastApplied >= rf.commitIndex && !rf.killed() {
+			rf.applyCond.Wait()
+		}
+		if rf.killed() {
+			rf.mu.Unlock()
+			return
+		}
+		first := rf.lastApplied + 1
+		entries := append([]LogEntry(nil), rf.log[first:rf.commitIndex+1]...)
+		rf.lastApplied = rf.commitIndex
+		rf.mu.Unlock()
+
+		for k, e := range entries {
+			msg := ApplyMsg{CommandValid: true, Command: e.Command, CommandIndex: first + k, CommandTerm: e.Term}
+			select {
+			case rf.applyCh <- msg:
+			case <-rf.done:
+				return
+			}
+		}
+	}
 }

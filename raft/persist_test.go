@@ -5,10 +5,9 @@ import (
 	"time"
 )
 
-// Milestone 3: persistence, crashes and unreliable networks.
+// Persistence, crashes and unreliable networks.
 
 func TestPersistRestartAll(t *testing.T) {
-	need(t, 3)
 	const n = 3
 	c := newCluster(t, n, true)
 	c.one(11, n, true)
@@ -33,7 +32,6 @@ func TestPersistRestartAll(t *testing.T) {
 }
 
 func TestPersistPartitionedRestarts(t *testing.T) {
-	need(t, 3)
 	const n = 5
 	c := newCluster(t, n, true)
 
@@ -70,7 +68,6 @@ func TestPersistPartitionedRestarts(t *testing.T) {
 // Figure 8 of the paper: a leader must not count replicas of entries from
 // earlier terms toward commitment. Here leaders crash right after appending.
 func TestPersistFigure8(t *testing.T) {
-	need(t, 3)
 	const n = 5
 	c := newCluster(t, n, true)
 	c.one(c.randInt(), 1, true)
@@ -115,7 +112,6 @@ func TestPersistFigure8(t *testing.T) {
 // Many concurrent clients on a lossy, reordering network while servers are
 // cut off and crash. Checks safety throughout and liveness at the end.
 func TestPersistChurnUnreliable(t *testing.T) {
-	need(t, 3)
 	const n = 5
 	c := newCluster(t, n, false)
 	c.net.SetLongDelays(true)

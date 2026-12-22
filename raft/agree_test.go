@@ -7,10 +7,9 @@ import (
 	"time"
 )
 
-// Milestone 2: log replication and commitment.
+// Log replication and commitment.
 
 func TestAgreeBasic(t *testing.T) {
-	need(t, 2)
 	c := newCluster(t, 3, true)
 
 	for index := 1; index <= 3; index++ {
@@ -25,7 +24,6 @@ func TestAgreeBasic(t *testing.T) {
 
 // Each command should be sent to each follower about once.
 func TestAgreeRPCBytes(t *testing.T) {
-	need(t, 2)
 	c := newCluster(t, 3, true)
 	c.one(99, 3, false)
 	before := c.net.Bytes()
@@ -45,7 +43,6 @@ func TestAgreeRPCBytes(t *testing.T) {
 }
 
 func TestAgreeFollowerDown(t *testing.T) {
-	need(t, 2)
 	c := newCluster(t, 3, true)
 
 	c.one(101, 3, false)
@@ -67,7 +64,6 @@ func TestAgreeFollowerDown(t *testing.T) {
 }
 
 func TestAgreeNoMajority(t *testing.T) {
-	need(t, 2)
 	const n = 5
 	c := newCluster(t, n, true)
 	c.one(10, n, false)
@@ -102,7 +98,6 @@ func TestAgreeNoMajority(t *testing.T) {
 }
 
 func TestAgreeConcurrentStarts(t *testing.T) {
-	need(t, 2)
 	c := newCluster(t, 3, true)
 
 	for attempt := 0; attempt < 5; attempt++ {
@@ -164,7 +159,6 @@ func TestAgreeConcurrentStarts(t *testing.T) {
 
 // A leader that was partitioned away must not commit its stale entries.
 func TestAgreeRejoinOldLeader(t *testing.T) {
-	need(t, 2)
 	c := newCluster(t, 3, true)
 	c.one(101, 3, true)
 
@@ -189,7 +183,6 @@ func TestAgreeRejoinOldLeader(t *testing.T) {
 // Followers far behind, with conflicting entries, must catch up quickly
 // (this is what ConflictTerm / ConflictIndex are for).
 func TestAgreeBackup(t *testing.T) {
-	need(t, 2)
 	const n = 5
 	c := newCluster(t, n, true)
 	c.one(c.randInt(), n, true)
@@ -245,7 +238,6 @@ func TestAgreeBackup(t *testing.T) {
 
 // Elections and agreement should not need an unreasonable number of RPCs.
 func TestAgreeRPCCount(t *testing.T) {
-	need(t, 2)
 	c := newCluster(t, 3, true)
 	leader := c.checkOneLeader()
 

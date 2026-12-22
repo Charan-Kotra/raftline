@@ -10,14 +10,6 @@ import (
 	"github.com/Charan-Kotra/raftline/simnet"
 )
 
-// need skips a test until Milestone reaches m.
-func need(t *testing.T, m int) {
-	t.Helper()
-	if Milestone < m {
-		t.Skipf("needs milestone %d (raft.Milestone is %d)", m, Milestone)
-	}
-}
-
 // electionWait is long enough for any reasonable election to finish.
 const electionWait = 1000 * time.Millisecond
 
