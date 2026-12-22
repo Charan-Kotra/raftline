@@ -33,6 +33,7 @@ type Network struct {
 	rng       *rand.Rand
 	handlers  map[int]Handler
 	connected map[int]bool
+	life      map[int]int // bumped by Register and Remove, to tell a restarted node from the old one
 	reliable  bool
 	longDelay bool // disconnected calls take up to 7s to fail instead of 100ms
 	reorder   bool // occasionally delay replies a long time so they arrive late
@@ -47,6 +48,7 @@ func New(seed int64) *Network {
 		rng:       rand.New(rand.NewSource(seed)),
 		handlers:  map[int]Handler{},
 		connected: map[int]bool{},
+		life:      map[int]int{},
 		reliable:  true,
 	}
 }
@@ -56,6 +58,7 @@ func (n *Network) Register(id int, h Handler) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.handlers[id] = h
+	n.life[id]++
 	n.connected[id] = true
 }
 
@@ -65,6 +68,7 @@ func (n *Network) Remove(id int) {
 	defer n.mu.Unlock()
 	delete(n.handlers, id)
 	delete(n.connected, id)
+	n.life[id]++
 }
 
 // Connect sets whether node id can send and receive.
@@ -110,6 +114,7 @@ func (n *Network) Call(from, to int, method string, args, reply any) bool {
 	n.mu.Lock()
 	reliable, longDelay, reorder := n.reliable, n.longDelay, n.reorder
 	h, alive := n.handlers[to]
+	life := n.life[to]
 	up := n.connected[from] && n.connected[to] && alive
 	n.mu.Unlock()
 
@@ -152,13 +157,21 @@ wait:
 			break wait
 		case <-tick.C:
 			n.mu.Lock()
-			_, stillThere := n.handlers[to]
-			ok := stillThere && n.connected[to] && n.connected[from]
+			ok := n.life[to] == life && n.connected[to] && n.connected[from]
 			n.mu.Unlock()
 			if !ok {
 				return false
 			}
 		}
+	}
+
+	// A node that crashed while handling the request can't have replied, and
+	// what it saved after the crash is gone.
+	n.mu.Lock()
+	crashed := n.life[to] != life
+	n.mu.Unlock()
+	if crashed {
+		return false
 	}
 
 	if !reliable && n.intn(1000) < 100 { // drop the reply

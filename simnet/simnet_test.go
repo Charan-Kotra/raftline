@@ -101,3 +101,32 @@ func TestCutDuringCallFails(t *testing.T) {
 		t.Fatal("caller stayed blocked long after the peer was cut off")
 	}
 }
+
+// A crashed server can't answer. If its reply got through, the caller would
+// trust a write that was lost in the crash, even after the node restarts.
+func TestNoReplyFromCrashedNode(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		n := New(1)
+		started, finish := make(chan struct{}), make(chan struct{})
+		n.Register(0, func(string, any) any { return nil })
+		n.Register(1, func(_ string, args any) any {
+			close(started)
+			<-finish
+			return args
+		})
+		got := make(chan bool)
+		go func() {
+			args, reply := 7, 0
+			got <- n.Call(0, 1, "m", &args, &reply)
+		}()
+		<-started
+		n.Remove(1)
+		if restart {
+			n.Register(1, func(_ string, args any) any { return args })
+		}
+		close(finish)
+		if <-got {
+			t.Errorf("restart = %v: a reply arrived from a node that had crashed", restart)
+		}
+	}
+}
