@@ -1,16 +1,9 @@
-// Package kv is the replicated key-value store built on package raft.
+// Package kv is a replicated key-value store built on package raft.
 //
-// It is not implemented yet (see docs/plan.md). The planned API:
+// A Server runs beside each Raft server and applies the committed log to a
+// map. A Clerk is one client: it finds the leader, retries through failures,
+// and returns only when its operation has taken effect exactly once.
 //
-//	type Clerk struct{ ... }                       // one per client
-//	func MakeClerk(servers []int, t Transport) *Clerk
-//	func (ck *Clerk) Get(key string) string        // "" if the key is missing
-//	func (ck *Clerk) Put(key, value string)
-//	func (ck *Clerk) Append(key, arg string)
-//
-//	type Server struct{ ... }                      // one per Raft server
-//	func StartServer(me, n int, t Transport, p *raft.Persister) *Server
-//
-// Every operation goes through the Raft log; docs/design.md explains how
-// retries are made exactly-once.
+// Every operation, reads included, goes through the Raft log, which makes the
+// store linearizable: a read never misses a write that finished before it.
 package kv
