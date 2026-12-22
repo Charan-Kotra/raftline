@@ -1,52 +1,67 @@
 # raftline
 
-A Raft consensus library and key-value store in Go, being built from the paper. **Raft itself is not implemented yet.** What works today is the simulated network and the test suite that the implementation has to pass.
+[![ci](https://github.com/Charan-Kotra/raftline/actions/workflows/ci.yml/badge.svg)](https://github.com/Charan-Kotra/raftline/actions/workflows/ci.yml)
 
-| Part | State |
-|---|---|
-| `simnet/`: network that drops, delays and reorders messages and simulates partitions | done, 5 tests |
-| `raft/`: test harness and 15 tests for election, replication and persistence | written, skipped until each milestone is implemented |
-| `raft/`: leader election, log replication, persistence | not started (`TODO` in [raft.go](raft/raft.go)) |
-| `kv/`: key-value store with exactly-once writes | not started |
+A key-value store in Go that keeps working when servers fail. It is built on a from-scratch implementation of the Raft consensus algorithm, using only the standard library. Five servers hold identical copies of the data, and any two can fail without losing a confirmed write.
 
-A green CI run currently means that the network tests pass and the code builds. It says nothing about Raft, because `Milestone = 0` in [milestone.go](raft/milestone.go) skips those tests.
-
-The goal is five servers holding identical copies of the data, where any two can fail and the store keeps serving. See [docs/plan.md](docs/plan.md) for the steps.
-
-## Planned structure
-
-| Package | What it does |
-|---|---|
-| `raft/` | Raft: leader election, log replication, persistence |
-| `simnet/` | An in-process network that drops, delays and reorders messages and simulates partitions, so failures can be tested in seconds |
-| `kv/` | The key-value service on top of Raft (Get / Put / Append, duplicate detection, linearizable reads) |
-
-## How it will be tested
-
-Once unlocked, the tests run real clusters of 3 to 7 servers over `simnet` and break them on purpose:
-
-- leaders disconnected mid-term, minorities and majorities partitioned
-- servers crashed and restarted from their saved state
-- 10% of requests and replies dropped, replies reordered by up to 2 seconds
-- the Figure 8 scenario from the paper, where a leader crashes right after appending
-
-While the tests run, a checker records every command each server applies and fails at once if two servers ever apply different commands at the same index or apply out of order.
-
-The tests are gated by milestone (`raft/milestone.go`), so each part is finished and passing before the next starts.
-
-```bash
-go test ./... -race            # everything unlocked so far
-go test ./raft -run Election   # one group
-go test ./raft -count=10       # repeat to shake out rare bugs
-```
-
-## Design
-
-[docs/design.md](docs/design.md) covers the state each server keeps, the two RPCs, the rules that make Raft safe, and how the key-value layer gets exactly-once writes.
+It runs on a simulated network inside one process, which is how it can be tested against hundreds of failures. It is a learning project, not a database to deploy: see [Limits](#limits).
 
 ## Results
 
-None yet. Pass rate over 100 runs, re-election time and throughput will be added here once they are measured on the code in this repo.
+Measured with `go run ./cmd/bench` on a 2-CPU Linux machine, over the simulated network:
+
+| | Result |
+|---|---|
+| New leader elected after a crash (5 servers, 200 crashes) | **305 ms** median, 425 ms p95 |
+| Next write finished after a crash | 360 ms median, 485 ms p95 |
+| Writes per second, 3 servers, 16 clients | 5,416 |
+| Writes per second, 5 servers, 16 clients | 3,270 |
+| Full test suite, 100 runs with the race detector | 100 passed |
+
+Most of the failover time is the election timeout, which is random between 300 and 600 ms. The suite has 38 tests: 21 for Raft, 11 for the store and 6 for the simulated network.
+
+## Try it
+
+Needs Go 1.24 or later.
+
+```bash
+go test ./...              # everything, about 2 minutes
+go test ./kv -v            # just the store
+go run ./cmd/bench         # the numbers above
+scripts/stress.sh 100      # the suite 100 times, with the race detector
+```
+
+## How it works
+
+| Package | What it does |
+|---|---|
+| [`raft/`](raft) | Leader election, log replication, persistence, fast log repair |
+| [`kv/`](kv) | `Get`, `Put` and `Append` on top of Raft, each applied exactly once |
+| [`simnet/`](simnet) | In-process network that drops, delays and reorders messages and cuts servers off |
+| [`cmd/bench/`](cmd/bench) | Measures failover time and throughput |
+
+A client (a clerk) sends an operation to the leader. The leader adds it to its log and copies it to the others. Once a majority have it, the operation is committed, and every server applies it to its own copy of the data in the same order. If the leader fails, the others notice the missing heartbeats and elect a new one.
+
+Reads go through the log too, so a leader that has been cut off can't return old data.
+
+[docs/design.md](docs/design.md) explains the rules that make this safe and the design choices.
+
+## How it's tested
+
+- **Faults:** leaders crash mid-write, servers restart from saved state, the network splits, 10% of requests and 10% of replies are lost, and replies arrive up to 2.2 seconds late.
+- **Raft safety:** a checker watches every server and fails if two ever apply different commands at the same position.
+- **Linearizability:** clients read and write while servers fail, and a checker then searches for one order of the operations that explains every result. The checker has its own tests, with histories it must reject.
+- **Individual rules:** direct tests for the subtle ones, such as Figure 8 of the paper.
+- **Tests of the tests:** the code was broken in 12 ways, one at a time (skipping the saved vote, answering reads without the log, and so on), to check that a test fails each time.
+
+Repeating the suite paid off: a test that failed about once in 20 runs led to a bug in the simulated network, which delivered a server's reply even if it had crashed before sending it. The leader then trusted data the restarted server had never saved.
+
+## Limits
+
+- **No real network or disk.** Servers are goroutines that talk through `simnet`, and "saved" state is kept in memory. Real latency and `fsync` would make every number slower.
+- **The log grows forever.** There are no snapshots, so a restarted server replays everything.
+- **Fixed membership.** Servers can't be added or removed while running.
+- **Slow networks stall it.** If votes take longer than the 300–600 ms election timeout to arrive, elections fail. With crashes and 2-second delays together, the cluster stayed correct but made almost no progress.
 
 ## Reference
 

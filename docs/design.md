@@ -49,13 +49,22 @@ Once committed, an entry is sent on `applyCh`, in order, exactly once per server
 
 The test harness checks 4 on every applied message; 1 is checked whenever the tests look for a leader.
 
-## Key-value layer (planned)
+## Implementation choices
 
-- **Operations.** `Get(key)`, `Put(key, value)`, `Append(key, arg)`. Every operation, reads included, goes through the Raft log, so a read never returns data older than a write that has finished.
-- **Clerks.** Clients (Clerks) send each request to the server they think is leader and retry on another server after a timeout or a "wrong leader" reply.
-- **Waiting for the result.** A server calls `Start(op)`, then waits until that log index is applied. If a different operation appears at that index, its leadership was lost and the clerk retries.
-- **Exactly once.** A retry can put the same `Append` in the log twice. Each clerk has a random id and numbers its requests; every server keeps the highest request number applied per clerk and skips duplicates. This table is part of the replicated state, so all servers skip the same ones.
+- **Replication.** Each leader runs one goroutine per follower that sends new entries as soon as they arrive, one RPC at a time. Commands that arrive during an RPC go out together in the next one, so busy periods batch themselves.
+- **Separate heartbeats.** Heartbeats have their own goroutines. If one RPC hangs on a dead link, the next heartbeat still goes out and repairs the follower as soon as the link is back.
+- **Backing up.** After a rejection, the leader searches for the conflicting term only below the index it just tried. Searching the whole log can move `nextIndex` forward and repeat the same rejection forever.
+- **Truncation.** A follower cuts its log only at a real conflict. An old, delayed RPC may carry a prefix of what the follower has, and truncating to it would drop entries the leader has already counted.
+- **Saving the log.** Entries are saved one at a time instead of rewriting the whole log on every command. In a 10-second test with six clients, that took the store from about 370 to 2,400 writes per second, and the cost no longer grows with the log.
+- **Stale replies.** After each RPC the sender checks that it still has the same role and term, and ignores the reply if not.
+
+## Key-value layer
+
+- **Operations.** `Get(key)`, `Put(key, value)`, `Append(key, arg)`. Every operation, reads included, goes through the Raft log, so a read never misses a write that finished before it started. The cost is that a read is as slow as a write.
+- **Clerks.** Clients send each request to the last server that answered and move to the next one after a failure.
+- **Waiting for the result.** A server calls `Start(op)`, then waits until that log index is applied. If a different operation appears there, leadership was lost and the clerk retries. It also gives up if it stops being leader, or after one second.
+- **Exactly once.** A retry can put the same `Append` in the log twice. Each clerk has a random id and numbers its requests, and every server remembers the last request applied for each clerk and skips repeats. That table is built from the log, so all servers skip the same ones and it survives restarts.
 
 ## Out of scope
 
-Snapshots and log compaction, membership changes, and a real network transport (gRPC). The log grows without bound, which is fine for the test workloads. These are the natural next steps and are listed in the plan as stretch goals.
+Snapshots and log compaction, membership changes, and a real network transport and disk. Snapshots would be the next step, because the log grows without bound.
