@@ -8,17 +8,18 @@ It runs on a simulated network inside one process, which is how it can be tested
 
 ## Results
 
-Measured with `go run ./cmd/bench` on a 2-CPU Linux machine, over the simulated network:
+Measured with `go run ./cmd/bench` on a MacBook Air (8 cores, arm64, Go 1.27.3), over the simulated network:
 
 | | Result |
 |---|---|
-| New leader elected after a crash (5 servers, 200 crashes) | **305 ms** median, 425 ms p95 |
-| Next write finished after a crash | 360 ms median, 485 ms p95 |
-| Writes per second, 3 servers, 16 clients | 5,416 |
-| Writes per second, 5 servers, 16 clients | 3,270 |
-| Full test suite, 100 runs with the race detector | 100 passed |
+| New leader elected after a crash (5 servers, 200 crashes) | **305 ms** median, 590 ms p95, 878 ms max |
+| Next write finished after a crash | 359 ms median, 611 ms p95, 936 ms max |
+| Writes per second, 3 servers, 16 clients | 20,026 |
+| Writes per second, 5 servers, 16 clients | 11,338 |
 
-Most of the failover time is the election timeout, which is random between 300 and 600 ms. The suite has 38 tests: 21 for Raft, 11 for the store and 6 for the simulated network.
+Most of the failover time is the election timeout, which is random between 300 and 600 ms. There is no real network or disk here, so a real deployment would be slower.
+
+The full test suite, with the race detector on, passed 100 of 100 runs on a 2-CPU Linux machine. The suite has 38 tests: 21 for Raft, 11 for the store and 6 for the simulated network.
 
 ## Try it
 
